@@ -62,17 +62,137 @@ Lihat `docs/ARCHITECTURE.md` untuk diagram lengkap.
 - Gunakan API Resource untuk JSON response (`app/Http/Resources/`)
 - Nama controller: `PendudukController`, bukan `PendudukManagementController`
 
+**Contoh controller yang benar:**
+```php
+// BENAR — controller tipis, delegasi ke Service
+class CetakSuratController extends Controller
+{
+    public function store(CetakSuratRequest $request, SuratService $suratService): RedirectResponse
+    {
+        $surat = $suratService->terbitkan(
+            penduduk: Penduduk::findOrFail($request->penduduk_id),
+            template: SuratTemplate::findOrFail($request->template_id),
+            keperluan: $request->keperluan,
+        );
+        return redirect()->route('admin.surat.arsip.show', $surat)->with('success', 'Surat berhasil diterbitkan.');
+    }
+}
+
+// SALAH — logika bisnis di controller
+class CetakSuratController extends Controller
+{
+    public function store(Request $request): RedirectResponse
+    {
+        $nomor = '470/' . date('Y') . '/' . SuratTerbit::count() + 1; // jangan begini
+        $html  = str_replace('{{nama}}', $penduduk->nama, $template->konten_html);
+        // ... 50 baris logika di controller
+    }
+}
+```
+
+**Contoh API Resource:**
+```php
+class PendudukResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        return [
+            'id'             => $this->id,
+            'nik'            => $this->nik,
+            'nama'           => $this->nama,
+            'tanggal_lahir'  => $this->tanggal_lahir->format('Y-m-d'),
+            'wilayah'        => $this->wilayah->nama_lengkap,
+            'foto'           => $this->foto ? Storage::url($this->foto) : null,
+        ];
+    }
+}
+```
+
 ### TypeScript (Vue)
 - Semua tipe model di `resources/js/types/models.ts` — import dari sana, jangan redefinisi
 - Semua Vue page pakai `<script setup lang="ts">`
 - Props ke Inertia page didefinisikan sebagai TypeScript interface
 - Composables di `resources/js/composables/` — prefix `use`
 
+**Contoh Vue page yang benar:**
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useForm } from '@inertiajs/vue3'
+import type { Penduduk, Wilayah } from '@/types/models'
+
+// Props selalu didefinisikan dengan interface
+interface Props {
+  penduduk: Penduduk
+  wilayah: Wilayah[]
+}
+
+const props = defineProps<Props>()
+
+const form = useForm({
+  nama: props.penduduk.nama,
+  nik: props.penduduk.nik,
+  wilayah_id: props.penduduk.wilayah_id,
+})
+
+const submit = () => form.put(route('admin.penduduk.update', props.penduduk.id))
+</script>
+```
+
+**Contoh types/models.ts:**
+```typescript
+export interface Penduduk {
+  id: number
+  nik: string
+  nama: string
+  tempat_lahir: string
+  tanggal_lahir: string
+  jenis_kelamin: 'L' | 'P'
+  agama: string
+  pendidikan: string
+  pekerjaan: string
+  status: 'aktif' | 'meninggal' | 'pindah'
+  foto: string | null
+  wilayah_id: number
+  wilayah?: Wilayah
+  keluarga?: Keluarga
+}
+
+export interface PageProps extends Record<string, unknown> {
+  auth: { user: User }
+  flash: { success?: string; error?: string }
+}
+```
+
 ### Database
 - Nama tabel: snake_case bahasa Indonesia (`surat_terbit`, bukan `issued_letters`)
 - Semua tabel punya `timestamps()`
 - Soft delete hanya untuk: `penduduk`, `keluarga`, `surat_terbit`
 - Lihat `docs/DATABASE.md` untuk schema lengkap
+
+## Git Workflow
+
+**Branch strategy:**
+```
+main    → stable, hanya merge dari dev setelah fitur selesai + tested
+dev     → development aktif sehari-hari
+feat/*  → fitur besar (contoh: feat/modul-surat)
+fix/*   → bugfix
+```
+
+**Commit message format:** `<type>(<scope>): <pesan>`
+- `feat(penduduk): tambah CRUD data penduduk`
+- `fix(surat): perbaiki generate nomor duplikat`
+- `chore(db): tambah migration tabel kelompok`
+
+**Remote repo:** Saat repo sudah dibuat, jalankan:
+```bash
+git remote add origin <url-repo>
+git push -u origin main
+git push -u origin dev
+```
+
+Gunakan `/commit` untuk commit dengan pesan otomatis.
 
 ## Workflow Otomatis
 
